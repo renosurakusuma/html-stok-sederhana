@@ -309,7 +309,7 @@ const LS = {
   lastBackup:'sp_last_backup',
   backupSnooze:'sp_backup_snooze'
 };
-const DEFAULT_SETTINGS = { companyName:'', expWarnDays:90, backupRemindDays:7 };
+const DEFAULT_SETTINGS = { companyName:'', expWarnDays:90, backupRemindDays:7, csvDelim:';' };
 const lg = (k,d) => { try { const v=localStorage.getItem(k); return v?JSON.parse(v):d; } catch { return d; } };
 const ls = (k,v) => { try { localStorage.setItem(k,JSON.stringify(v)); } catch {} };
 
@@ -356,7 +356,13 @@ const escAttr = s => esc(s).replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const diffClass = n => n>0 ? 'delta-pos' : n<0 ? 'delta-neg' : 'delta-zero';
 const fmtDiff = n => `${n>0?'+':n<0?'':''}${n}`;
 const toNum = (v, fallback=0) => {
-  const n = Number(v);
+  if (typeof v === 'number') return Number.isFinite(v) ? v : fallback;
+  let t = String(v ?? '').trim().replace(/^rp\.?\s*/i,'').replace(/\s/g,'');
+  if (t === '') return fallback;
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g,'').replace(',','.');   // 75.000 / 1.234,5
+  else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g,'');                // 75,000 / 1,234.5
+  else if (/^-?\d+,\d+$/.test(t)) t = t.replace(',','.');                                  // 12,5
+  const n = Number(t);
   return Number.isFinite(n) ? n : fallback;
 };
 const uniqText = arr => [...new Map((Array.isArray(arr)?arr:[])
@@ -546,10 +552,11 @@ const downloadXlsx = (filename, sheetName, rows, widths=[]) => {
     {name:'xl/styles.xml', data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`},
     {name:'xl/worksheets/sheet1.xml', data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${cols}<sheetData>${sheetRows}</sheetData></worksheet>`},
   ];
+  const url = URL.createObjectURL(zipStore(files));
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(zipStore(files));
-  a.download = filename;
-  a.click();
+  a.href = url; a.download = filename; a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
 };
 
 const CSV_HEADERS = [
@@ -559,18 +566,29 @@ const CSV_HEADERS = [
   'code','brand','permit_no','lot','exp','alloc_json','extra_json'
 ];
 
+const csvDelim = () => settings.csvDelim===',' ? ',' : ';';
 const csvCell = v => {
   const s = String(v ?? '');
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
+  return /[",;\n\r]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
 };
 
 const buildCsv = rows => [
-  CSV_HEADERS.map(csvCell).join(','),
-  ...rows.map(row => CSV_HEADERS.map(h => csvCell(row[h] ?? '')).join(','))
+  CSV_HEADERS.map(csvCell).join(csvDelim()),
+  ...rows.map(row => CSV_HEADERS.map(h => csvCell(row[h] ?? '')).join(csvDelim()))
 ].join('\r\n');
 
-const detectDelim = text => { const first=(String(text).split(/\r?\n/)[0]||''); return (!first.includes(',') && first.includes(';')) ? ';' : ','; };
-const parseCsv = (text, delim=',') => {
+// Deteksi pemisah dari baris header (koma, titik koma, atau tab), di luar tanda kutip
+const detectDelim = text => {
+  let first = String(text).replace(/^\uFEFF/,'').split(/\r?\n/)[0] || '';
+  if (/^sep=.$/i.test(first.trim())) return first.trim().slice(4);
+  first = first.replace(/"[^"]*"/g,'');
+  const best = [',',';','\t'].map(ch => [ch, first.split(ch).length-1]).sort((x,y)=>y[1]-x[1])[0];
+  return best[1] > 0 ? best[0] : ',';
+};
+const parseCsv = (text, delim) => {
+  text = String(text||'').replace(/^\uFEFF/,'');
+  if (!delim) delim = detectDelim(text);
+  text = text.replace(/^sep=.\r?\n/i,'');
   const rows = [];
   let row = [];
   let cell = '';
@@ -603,10 +621,16 @@ const parseCsv = (text, delim=',') => {
 };
 
 const downloadFile = (content, type, filename) => {
+  // BOM agar Excel membaca UTF-8 dengan benar (huruf & simbol tidak berantakan)
+  const parts = /csv/i.test(type) ? ['\uFEFF', content] : [content];
+  const url = URL.createObjectURL(new Blob(parts,{type}));
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([content],{type}));
+  a.href = url;
   a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);   // beberapa browser (Firefox/Safari) butuh link ada di halaman
   a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
 };
 
 const buildCsvRows = () => {
@@ -788,6 +812,12 @@ const findItemIdx = (list, {code='', name='', unit='', category=''}) => {
   if (c) {
     const byCode = list.findIndex(it => (it.code||'').toLowerCase()===c);
     if (byCode!==-1) return byCode;
+    // Excel sering membuang angka 0 di depan (007 → 7)
+    const strip = x => x.replace(/^0+(?=\d)/,'');
+    if (/^\d+$/.test(c)) {
+      const byNum = list.findIndex(it => /^\d+$/.test(it.code||'') && strip(it.code)===strip(c));
+      if (byNum!==-1) return byNum;
+    }
   }
   if (!n) return -1;
   return list.findIndex(it =>
@@ -877,8 +907,8 @@ const downloadBulkTemplate = type => {
   if (!headers) return;
   const rows = buildBulkTemplateRows(type);
   const csv = [
-    headers.map(csvCell).join(','),
-    ...rows.map(row => headers.map(h => csvCell(row[h] ?? '')).join(','))
+    headers.map(csvCell).join(csvDelim()),
+    ...rows.map(row => headers.map(h => csvCell(row[h] ?? '')).join(csvDelim()))
   ].join('\r\n');
   const name = type==='in' ? 'barang_masuk' : type==='out' ? 'barang_keluar' : 'stok_opname';
   downloadFile(csv, 'text/csv;charset=utf-8', `template_${name}_${today()}.csv`);
@@ -890,27 +920,42 @@ const openCsvGuide = () => {
   window.location.assign(getCsvGuideUrl());
 };
 
+const readTextFile = (file, cb) => {
+  const r = new FileReader();
+  r.onload = ev => {
+    const text = String(ev.target.result || '');
+    if (!text.includes('�')) return cb(text);
+    const r2 = new FileReader();   // bukan UTF-8 → baca sebagai encoding Windows (CSV standar Excel)
+    r2.onload = ev2 => cb(String(ev2.target.result || ''));
+    r2.onerror = () => cb(text);
+    r2.readAsText(file, 'windows-1252');
+  };
+  r.onerror = () => toast('File tidak bisa dibaca oleh browser.','err');
+  r.readAsText(file, 'utf-8');
+};
+
 const importBulkCsv = (e, type) => {
   const file = e.target.files[0];
   if (!file) return;
-  const r = new FileReader();
-  r.onload = ev => {
+  const input = e.target;
+  readTextFile(file, text => {
+    input.value = '';
     try {
-      // Dukung CSV dari Excel Indonesia yang memakai titik koma sebagai pemisah
-      const text = String(ev.target.result || '').replace(/^﻿/, '');
-      const rows = parseCsv(text, detectDelim(text));
+      const rows = parseCsv(text);
       if (!rows.length) throw new Error('CSV kosong');
+      const headers = Object.keys(rows[0]);
+      if (headers.includes('record_type')) throw new Error('Ini file backup StockPro. Import lewat tombol "Import CSV / JSON" di menu samping.');
+      const need = type==='in' ? ['kode_transaksi','jumlah'] : type==='out' ? ['kode_transaksi','jumlah'] : ['kode_sesi','stok_fisik'];
+      const missing = need.filter(h => !headers.includes(h));
+      if (missing.length) throw new Error(`Kolom ${missing.join(', ')} tidak ditemukan. Pastikan memakai template CSV dari halaman ini dan baris pertama (judul kolom) tidak diubah.`);
       if (type==='in') importBulkInRows(rows);
       else if (type==='out') importBulkOutRows(rows);
       else if (type==='opname') importBulkOpRows(rows);
       else throw new Error('Tipe import tidak dikenali');
     } catch (err) {
       toast(err && err.message ? err.message : 'File bulk CSV tidak valid!','err');
-    } finally {
-      e.target.value = '';
     }
-  };
-  r.readAsText(file);
+  });
 };
 
 const inRowName = r => bulkCell(r,'nama_barang_existing') || bulkCell(r,'nama_barang_baru') || bulkCell(r,'nama_barang') || bulkCell(r,'kode_barang');
@@ -1127,7 +1172,7 @@ const normalizeInRec = arr => (Array.isArray(arr)?arr:[]).map(tx => {
   if (Array.isArray(tx.lines)) {
     return {
       id: toNum(tx.id, nextId()),
-      date: tx.date || today(),
+      date: normDate(tx.date) || today(),
       supplier: String(tx.supplier||'').trim(),
       note: String(tx.note||'').trim(),
       lines: tx.lines.map(normalizeInLine).filter(line => line.name && line.qty>0)
@@ -1136,7 +1181,7 @@ const normalizeInRec = arr => (Array.isArray(arr)?arr:[]).map(tx => {
   const line = normalizeInLine(tx||{});
   return {
     id: toNum(tx&&tx.id, nextId()),
-    date: tx&&tx.date ? tx.date : today(),
+    date: (tx&&normDate(tx.date)) || today(),
     supplier: String(tx&&tx.supplier||'').trim(),
     note: String(tx&&tx.note||'').trim(),
     lines: line.name && line.qty>0 ? [line] : []
@@ -1147,7 +1192,7 @@ const normalizeOutRec = arr => (Array.isArray(arr)?arr:[]).map(tx => {
   if (Array.isArray(tx.lines)) {
     return {
       id: toNum(tx.id, nextId()),
-      date: tx.date || today(),
+      date: normDate(tx.date) || today(),
       recipient: String(tx.recipient||'').trim(),
       note: String(tx.note||'').trim(),
       lines: tx.lines.map(normalizeOutLine).filter(line => line.name && line.qty>0)
@@ -1156,7 +1201,7 @@ const normalizeOutRec = arr => (Array.isArray(arr)?arr:[]).map(tx => {
   const line = normalizeOutLine(tx||{});
   return {
     id: toNum(tx&&tx.id, nextId()),
-    date: tx&&tx.date ? tx.date : today(),
+    date: (tx&&normDate(tx.date)) || today(),
     recipient: String(tx&&tx.recipient||'').trim(),
     note: String(tx&&tx.note||'').trim(),
     lines: line.name && line.qty>0 ? [line] : []
@@ -1167,7 +1212,7 @@ const normalizeOpRec = arr => (Array.isArray(arr)?arr:[]).map(tx => {
   if (Array.isArray(tx.lines)) {
     return {
       id: toNum(tx.id, nextId()),
-      date: tx.date || today(),
+      date: normDate(tx.date) || today(),
       reason: String(tx.reason||'').trim(),
       note: String(tx.note||'').trim(),
       lines: tx.lines.map(normalizeOpLine).filter(line => line.itemName)
@@ -1176,7 +1221,7 @@ const normalizeOpRec = arr => (Array.isArray(arr)?arr:[]).map(tx => {
   const line = normalizeOpLine(tx||{});
   return {
     id: toNum(tx&&tx.id, nextId()),
-    date: tx&&tx.date ? tx.date : today(),
+    date: (tx&&normDate(tx.date)) || today(),
     reason: String(tx&&tx.reason||'').trim(),
     note: String(tx&&tx.note||'').trim(),
     lines: line.itemName ? [line] : []
@@ -2196,9 +2241,17 @@ const pageSettings = () => `
       <div class="field"><label>Nama Perusahaan (untuk cetak)</label><input id="s_company" value="${escAttr(settings.companyName)}" placeholder="contoh: PT Maju Medika"></div>
       <div class="field"><label>Peringatan ED (hari sebelum)</label><input type="number" min="1" id="s_expdays" value="${settings.expWarnDays}"></div>
       <div class="field"><label>Ingatkan Backup Setiap (hari)</label><input type="number" min="0" id="s_backupdays" value="${settings.backupRemindDays}"><div class="item-sub">Isi 0 untuk mematikan pengingat</div></div>
+      <div class="field"><label>Pemisah Kolom CSV</label>
+        <select id="s_csvdelim">
+          <option value=";" ${csvDelim()===';'?'selected':''}>Titik koma ( ; ) — Excel Indonesia</option>
+          <option value="," ${csvDelim()===','?'selected':''}>Koma ( , ) — Excel English / Google Sheets</option>
+        </select>
+        <div class="item-sub">Ganti ke "koma" jika file CSV tampil dalam satu kolom saat dibuka di Excel. Import menerima keduanya.</div>
+      </div>
     </div>
     <button class="btn-save" onclick="saveSettings()">Simpan Pengaturan</button>
-    <div style="font-size:12px;color:#64748b;margin-top:12px">💾 ${lastBackupAt()?`Backup terakhir: ${new Date(lastBackupAt()).toLocaleString('id-ID')}`:'Belum pernah backup.'} Backup dibuat lewat tombol Export JSON / Export CSV di menu samping.</div>
+    <div style="font-size:12px;color:#64748b;margin-top:12px">💾 ${lastBackupAt()?`Backup terakhir: ${new Date(lastBackupAt()).toLocaleString('id-ID')}`:'Belum pernah backup.'} Backup dibuat lewat tombol Export JSON / Export CSV di menu samping. Untuk backup, <strong>JSON paling aman</strong>; CSV cocok untuk dibuka di Excel.</div>
+    ${lg(PRE_IMPORT_KEY,null)?`<div style="margin-top:12px;font-size:12px;color:#7c2d12;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:10px 12px">↩️ Data sebelum import terakhir masih tersimpan (${esc(lg(PRE_IMPORT_KEY,{}).file||'')}, ${new Date(lg(PRE_IMPORT_KEY,{}).at).toLocaleString('id-ID')}). <button class="btn-cancel" style="margin-left:8px;padding:6px 12px" onclick="undoImport()">Kembalikan data sebelum import</button></div>`:''}
   </div></div>
   <div class="three-col">
     ${masterList('Kategori Barang','📁',cats,'cat','Spare Part, Bahan Baku...')}
@@ -2212,7 +2265,8 @@ const saveSettings = () => {
   const bDays = Number(document.getElementById('s_backupdays').value);
   if (!Number.isInteger(expDays) || expDays<1) return toast('Peringatan ED minimal 1 hari!','err');
   if (!Number.isInteger(bDays) || bDays<0) return toast('Hari pengingat backup tidak valid!','err');
-  settings = {...settings, companyName:company, expWarnDays:expDays, backupRemindDays:bDays};
+  const delim = document.getElementById('s_csvdelim').value;
+  settings = {...settings, companyName:company, expWarnDays:expDays, backupRemindDays:bDays, csvDelim: delim===',' ? ',' : ';'};
   save(); toast('Pengaturan disimpan.'); render();
 };
 
@@ -2368,27 +2422,62 @@ const exportData = (format='csv') => {
 };
 const syncAllDrafts = () => { syncDraftInFromDom(); syncDraftOutFromDom(); syncDraftOpFromDom(); };
 const markBackup = () => { ls(LS.lastBackup, new Date().toISOString()); ls(LS.backupSnooze, null); syncAllDrafts(); render(); };
+const PRE_IMPORT_KEY = 'sp_pre_import';
+const stateSnapshot = () => ({items,inRec,outRec,opRec,actLog,cats,units,recipients,settings});
+const importSummary = d => `${(d.items||[]).length} barang, ${(d.inRec||[]).length} transaksi masuk, ${(d.outRec||[]).length} keluar, ${(d.opRec||[]).length} opname`;
+
 const importData = e => {
   const file = e.target.files[0]; if (!file) return;
-  const r = new FileReader();
-  r.onload = ev => {
+  const input = e.target;
+  readTextFile(file, rawText => {
+    input.value = '';
+    let data;
     try {
-      const text = String(ev.target.result || '');
+      const text = rawText.replace(/^﻿/,'');
       const trimmed = text.trim();
+      if (!trimmed) throw new Error('File kosong.');
       const isJson = file.name.toLowerCase().endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[');
       if (isJson) {
-        applyImportedState(JSON.parse(text));
-        toast('Data JSON berhasil diimport!');
+        try { data = JSON.parse(trimmed); } catch { throw new Error('File JSON rusak atau tidak lengkap. Coba export ulang dari StockPro.'); }
+        if (!data || typeof data!=='object' || Array.isArray(data) || !Array.isArray(data.items))
+          throw new Error('File JSON ini bukan file backup StockPro.');
       } else {
         const rows = parseCsv(text);
-        if (!rows.length) throw new Error('CSV kosong');
-        applyImportedState(parseCsvData(rows));
-        toast('Data CSV berhasil diimport!');
+        if (!rows.length) throw new Error('CSV kosong.');
+        const headers = Object.keys(rows[0]);
+        if (!headers.includes('record_type')) {
+          const bulk = headers.includes('kode_transaksi') && headers.includes('supplier') ? 'Barang Masuk'
+            : headers.includes('kode_transaksi') && headers.includes('tujuan_penerima') ? 'Barang Keluar'
+            : headers.includes('kode_sesi') ? 'Stok Opname' : '';
+          throw new Error(bulk
+            ? `Ini file template Bulk CSV ${bulk}. Import lewat tombol "Import Bulk CSV" di halaman ${bulk}, bukan di menu samping.`
+            : 'CSV ini bukan file backup StockPro (kolom record_type tidak ditemukan). Untuk menambah data dari Excel, pakai Import Bulk CSV di halaman Barang Masuk / Keluar / Opname.');
+        }
+        data = parseCsvData(rows);
+        if (!data.items.length && !data.inRec.length && !data.outRec.length && !data.opRec.length)
+          throw new Error('Tidak ada data barang atau transaksi yang terbaca dari file ini.');
       }
-    } catch { toast('File tidak valid!','err'); }
-  };
-  r.readAsText(file);
-  e.target.value='';
+    } catch (err) {
+      return toast(err && err.message ? err.message : 'File tidak valid!','err');
+    }
+    if (hasData() && !confirm(`Import akan MENGGANTI seluruh data saat ini (${importSummary(stateSnapshot())}) dengan isi file:\n${importSummary(data)}.\n\nData saat ini disimpan dulu dan bisa dikembalikan dari menu Pengaturan. Lanjutkan?`)) return;
+    try {
+      if (hasData()) ls(PRE_IMPORT_KEY, {at:new Date().toISOString(), file:file.name, state:stateSnapshot()});
+      applyImportedState(data);
+      toast(`Import berhasil: ${importSummary(data)}.`);
+    } catch (err) {
+      toast('Import gagal: ' + (err && err.message ? err.message : 'file tidak valid'),'err');
+    }
+  });
+};
+
+const undoImport = () => {
+  const snap = lg(PRE_IMPORT_KEY, null);
+  if (!snap || !snap.state) return toast('Tidak ada data sebelum import yang tersimpan.','warn');
+  if (!confirm(`Kembalikan data seperti sebelum import "${snap.file}" (${new Date(snap.at).toLocaleString('id-ID')})?\n\n${importSummary(snap.state)}`)) return;
+  applyImportedState(snap.state);
+  ls(PRE_IMPORT_KEY, null);
+  toast('Data sebelum import berhasil dikembalikan.');
 };
 
 // ── Live search (tanpa full re-render) ────────────────────────
