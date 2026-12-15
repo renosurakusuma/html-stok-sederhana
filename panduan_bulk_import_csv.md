@@ -10,7 +10,9 @@ Panduan ini menjelaskan cara memakai template CSV untuk `Barang Masuk`, `Barang 
 - Jangan ubah nama header kolom
 - Angka jumlah, harga, dan stok harus berupa angka tanpa teks tambahan
 - Tanggal boleh `YYYY-MM-DD` (contoh `2026-12-31`) atau `DD/MM/YYYY` (contoh `31/12/2026`)
-- CSV dengan pemisah titik koma (`;`) dari Excel berbahasa Indonesia juga diterima
+- File CSV dari StockPro memakai pemisah titik koma (`;`) agar langsung rapi per kolom di Excel berbahasa Indonesia. Jika di komputer Anda tampil dalam satu kolom, ganti **Pemisah Kolom CSV** ke koma di menu Pengaturan
+- Saat import, pemisah koma maupun titik koma diterima, termasuk file yang disimpan ulang dari Excel (format "CSV UTF-8" maupun "CSV (Comma delimited)")
+- Angka berformat Excel seperti `75.000` atau `Rp 75.000` tetap terbaca
 - Kolom `kode_barang` dipakai lebih dulu untuk mencari barang; jika kosong, dicari lewat nama barang
 - Kolom `lot` dan `tanggal_kedaluwarsa` boleh dikosongkan untuk barang yang tidak memakai lot
 
@@ -109,6 +111,13 @@ OP-2026-10-14-A,2026-10-14,stok opname bulanan,REA-GLU,Reagen Glukosa,R2410,2027
 Template opname yang diunduh dari aplikasi sudah berisi satu baris per lot, lengkap dengan stok sistem per lot.
 
 Dalam satu sesi, satu barang diopname **per lot** atau **total barang**, jangan dicampur.
+
+## Import CSV / JSON di Menu Samping vs Import Bulk CSV
+
+- **Import CSV / JSON (menu samping)** hanya untuk file **backup** StockPro. Import ini **mengganti seluruh data**. Sebelum mengganti, aplikasi meminta konfirmasi dan menyimpan data lama, yang bisa dikembalikan dari menu **Pengaturan → Kembalikan data sebelum import**
+- **Import Bulk CSV (di halaman Barang Masuk / Keluar / Opname)** untuk **menambah** transaksi dari template. Data yang sudah ada tidak dihapus
+- Jika file yang salah dipilih, aplikasi menolak dan memberi tahu tombol mana yang benar
+- Untuk backup rutin, **JSON paling aman**. Excel bisa mengubah isi CSV, misalnya kode `007` menjadi `7`
 
 ## Tips Pakai
 
