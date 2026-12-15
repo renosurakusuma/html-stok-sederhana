@@ -957,7 +957,7 @@ const readTextFile = (file, cb) => {
   const r = new FileReader();
   r.onload = ev => {
     const text = String(ev.target.result || '');
-    if (!text.includes('�')) return cb(text);
+    if (!text.includes('\uFFFD')) return cb(text);
     const r2 = new FileReader();   // bukan UTF-8 → baca sebagai encoding Windows (CSV standar Excel)
     r2.onload = ev2 => cb(String(ev2.target.result || ''));
     r2.onerror = () => cb(text);
