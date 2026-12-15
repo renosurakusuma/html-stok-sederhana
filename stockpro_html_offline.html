@@ -552,11 +552,7 @@ const downloadXlsx = (filename, sheetName, rows, widths=[]) => {
     {name:'xl/styles.xml', data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`},
     {name:'xl/worksheets/sheet1.xml', data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${cols}<sheetData>${sheetRows}</sheetData></worksheet>`},
   ];
-  const url = URL.createObjectURL(zipStore(files));
-  const a = document.createElement('a');
-  a.href = url; a.download = filename; a.style.display = 'none';
-  document.body.appendChild(a); a.click();
-  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
+  saveBlob(zipStore(files), filename);
 };
 
 const CSV_HEADERS = [
@@ -620,17 +616,54 @@ const parseCsv = (text, delim) => {
     .map(cols => Object.fromEntries(headers.map((h, idx) => [h, cols[idx] ?? ''])));
 };
 
-const downloadFile = (content, type, filename) => {
-  // BOM agar Excel membaca UTF-8 dengan benar (huruf & simbol tidak berantakan)
-  const parts = /csv/i.test(type) ? ['\uFEFF', content] : [content];
-  const url = URL.createObjectURL(new Blob(parts,{type}));
+// Saat dibuka sebagai halaman Claude, download memakai fasilitas simpan file dari Claude
+let platformDl = null;
+try { if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then(d => { platformDl = d; }).catch(() => {}); } catch {}
+const saveBlob = (blob, filename) => {
+  if (platformDl) {
+    platformDl.save({filename, data: blob}).catch(err => {
+      if (err && err.code !== 'declined') toast('Download gagal: ' + (err.message || err.code), 'err');
+    });
+    return;
+  }
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.style.display = 'none';
+  a.href = url; a.download = filename; a.style.display = 'none';
   document.body.appendChild(a);   // beberapa browser (Firefox/Safari) butuh link ada di halaman
   a.click();
   setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
+};
+const downloadFile = (content, type, filename) => {
+  // BOM agar Excel membaca UTF-8 dengan benar (huruf & simbol tidak berantakan)
+  const parts = /csv/i.test(type) ? ['﻿', content] : [content];
+  saveBlob(new Blob(parts, {type}), filename);
+};
+
+// Kotak konfirmasi di dalam halaman (dialog bawaan browser bisa diblokir)
+const askConfirm = (message, okLabel='Lanjutkan') => new Promise(resolve => {
+  const wrap = document.createElement('div');
+  wrap.className = 'overlay';
+  wrap.style.display = 'flex';
+  wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="max-width:520px">
+    <h3 style="margin:0 0 12px">Konfirmasi</h3>
+    <div style="white-space:pre-line;font-size:14px;line-height:1.6;color:#334155"></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
+      <button class="btn-cancel" data-v="0">Batal</button>
+      <button class="btn-save" data-v="1"></button>
+    </div></div>`;
+  wrap.querySelector('.modal > div').textContent = message;
+  wrap.querySelector('[data-v="1"]').textContent = okLabel;
+  const done = v => { wrap.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
+  const onKey = e => { if (e.key === 'Escape') done(false); };
+  wrap.addEventListener('click', e => { const v = e.target.dataset && e.target.dataset.v; if (v !== undefined) done(v === '1'); else if (e.target === wrap) done(false); });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(wrap);
+  wrap.querySelector('[data-v="1"]').focus();
+});
+
+const printKartu = () => {
+  if (platformDl) return toast('Cetak tidak tersedia di pratinjau Claude. Gunakan Export Excel, atau buka StockPro dari file di komputer.', 'warn');
+  window.print();
 };
 
 const buildCsvRows = () => {
@@ -2113,7 +2146,7 @@ const pageKartu = () => {
       <div class="field"><label>Dari Tanggal</label><input type="date" value="${escAttr(kartu.from)}" onchange="kartuSet('from',this.value)"></div>
       <div class="field"><label>Sampai Tanggal</label><input type="date" value="${escAttr(kartu.to)}" onchange="kartuSet('to',this.value)"></div>
       <button class="btn-cancel" onclick="kartu.from='';kartu.to='';renderMain()">Semua Periode</button>
-      <button class="btn-cancel" ${it?'':'disabled'} onclick="window.print()">🖨️ Cetak</button>
+      <button class="btn-cancel" ${it?'':'disabled'} onclick="printKartu()">🖨️ Cetak</button>
       <button class="btn-save" ${it?'':'disabled'} onclick="exportKartuXlsx()">⬇️ Export Excel</button>
     </div>
   </div></div>
@@ -2429,7 +2462,7 @@ const importSummary = d => `${(d.items||[]).length} barang, ${(d.inRec||[]).leng
 const importData = e => {
   const file = e.target.files[0]; if (!file) return;
   const input = e.target;
-  readTextFile(file, rawText => {
+  readTextFile(file, async rawText => {
     input.value = '';
     let data;
     try {
@@ -2460,7 +2493,7 @@ const importData = e => {
     } catch (err) {
       return toast(err && err.message ? err.message : 'File tidak valid!','err');
     }
-    if (hasData() && !confirm(`Import akan MENGGANTI seluruh data saat ini (${importSummary(stateSnapshot())}) dengan isi file:\n${importSummary(data)}.\n\nData saat ini disimpan dulu dan bisa dikembalikan dari menu Pengaturan. Lanjutkan?`)) return;
+    if (hasData() && !(await askConfirm(`Import akan MENGGANTI seluruh data saat ini (${importSummary(stateSnapshot())}) dengan isi file:\n${importSummary(data)}.\n\nData saat ini disimpan dulu dan bisa dikembalikan dari menu Pengaturan. Lanjutkan?`, 'Ganti Data'))) return;
     try {
       if (hasData()) ls(PRE_IMPORT_KEY, {at:new Date().toISOString(), file:file.name, state:stateSnapshot()});
       applyImportedState(data);
@@ -2471,10 +2504,10 @@ const importData = e => {
   });
 };
 
-const undoImport = () => {
+const undoImport = async () => {
   const snap = lg(PRE_IMPORT_KEY, null);
   if (!snap || !snap.state) return toast('Tidak ada data sebelum import yang tersimpan.','warn');
-  if (!confirm(`Kembalikan data seperti sebelum import "${snap.file}" (${new Date(snap.at).toLocaleString('id-ID')})?\n\n${importSummary(snap.state)}`)) return;
+  if (!(await askConfirm(`Kembalikan data seperti sebelum import "${snap.file}" (${new Date(snap.at).toLocaleString('id-ID')})?\n\n${importSummary(snap.state)}`, 'Kembalikan'))) return;
   applyImportedState(snap.state);
   ls(PRE_IMPORT_KEY, null);
   toast('Data sebelum import berhasil dikembalikan.');
