@@ -60,7 +60,8 @@ Lalu buka:
   - Lot bisa dipilih manual (misalnya untuk retur atau pemusnahan barang expired)
   - Stok opname bisa per lot atau total barang
 - **Peringatan kedaluwarsa** di Dashboard (batas hari bisa diatur) + export Excel
-- **Kode barang, merek, dan nomor izin edar (AKL/AKD)** di data barang
+- **Kode barang, merek, nomor izin edar (AKL/AKD), dan lokasi rak** di data barang
+- Status stok **Habis** (stok 0) dan **Menipis** (stok ≤ Min Stok, hanya untuk barang yang Min Stok-nya diisi)
 - **Kartu stok** per barang / per lot dengan saldo berjalan, filter periode, cetak A4, dan export Excel (.xlsx)
 - **Pengingat backup** jika data belum di-backup dalam beberapa hari (bisa diatur)
 - Ringkasan stok dan audit trail

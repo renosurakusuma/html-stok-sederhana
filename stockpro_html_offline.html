@@ -92,6 +92,7 @@ tr:nth-child(even) td{background:#fafafa}
 .badge{padding:3px 10px;border-radius:20px;font-size:11px;font-weight:700;display:inline-block}
 .badge-ok{background:#dcfce7;color:#16a34a}
 .badge-low{background:#fee2e2;color:#ef4444}
+.badge-out{background:#f1f5f9;color:#64748b}
 .badge-in{background:#22c55e;color:#fff;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:700}
 .badge-out{background:#f59e0b;color:#fff;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:700}
 .badge-opname{background:#0ea5e9;color:#fff;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:700}
@@ -255,9 +256,10 @@ mark{background:#fef08a;color:#1e293b;border-radius:2px;padding:0 1px}
       <div class="field"><label>Merek</label><input id="e_brand"></div>
       <div class="field"><label>No. Izin Edar</label><input id="e_permit" placeholder="AKL / AKD / PKRT"></div>
     </div>
-    <div class="row2">
+    <div class="row3">
       <div class="field"><label>Kategori</label><select id="e_cat"></select></div>
       <div class="field"><label>Satuan</label><select id="e_unit"></select></div>
+      <div class="field"><label>Lokasi Rak</label><input id="e_location" placeholder="contoh: B-3A"></div>
     </div>
     <div class="row3">
       <div class="field"><label>Stok</label><input type="number" min="0" id="e_stock"></div>
@@ -559,7 +561,7 @@ const CSV_HEADERS = [
   'record_type','audit_type','key','value','id','batch_id','line_index','date','ts',
   'item_id','name','category','qty','unit','price','supplier','recipient','reason','note',
   'stock','min_stock','system_stock','actual_stock','diff','changes_json',
-  'code','brand','permit_no','lot','exp','alloc_json','extra_json'
+  'code','brand','permit_no','lot','exp','alloc_json','extra_json','location'
 ];
 
 const csvDelim = () => settings.csvDelim===',' ? ',' : ';';
@@ -672,7 +674,7 @@ const buildCsvRows = () => {
   items.forEach(it => {
     rows.push({
       record_type:'item', id:it.id, name:it.name, category:it.category, stock:it.stock, unit:it.unit, min_stock:it.minStock, price:it.price,
-      code:it.code, brand:it.brand, permit_no:it.permitNo
+      code:it.code, brand:it.brand, permit_no:it.permitNo, location:it.location
     });
     (it.lots||[]).forEach(l => rows.push({record_type:'lot', item_id:it.id, name:it.name, lot:l.lot, exp:l.exp, qty:l.qty}));
   });
@@ -724,6 +726,7 @@ const parseCsvData = rows => {
         code: row.code || '',
         brand: row.brand || '',
         permitNo: row.permit_no || '',
+        location: row.location || '',
         lots: []
       });
     } else if (type==='lot') {
@@ -823,9 +826,9 @@ const applyImportedState = data => {
 };
 
 const BULK_HEADERS = {
-  in: ['kode_transaksi','tanggal','supplier','tipe_barang','kode_barang','nama_barang_existing','nama_barang_baru','kategori_barang_baru','satuan_barang_baru','merek_barang_baru','izin_edar_barang_baru','lot','tanggal_kedaluwarsa','jumlah','harga_satuan','keterangan'],
+  in: ['kode_transaksi','tanggal','supplier','tipe_barang','kode_barang','nama_barang_existing','nama_barang_baru','kategori_barang_baru','satuan_barang_baru','merek_barang_baru','izin_edar_barang_baru','lokasi_rak_barang_baru','lot','tanggal_kedaluwarsa','jumlah','harga_satuan','keterangan'],
   out: ['kode_transaksi','tanggal','tujuan_penerima','kode_barang','nama_barang','lot','jumlah','keterangan','stok_saat_ini','satuan'],
-  opname: ['kode_sesi','tanggal','alasan_opname','kode_barang','nama_barang','lot','tanggal_kedaluwarsa','stok_sistem','stok_fisik','satuan','catatan']
+  opname: ['kode_sesi','tanggal','alasan_opname','kode_barang','nama_barang','lot','tanggal_kedaluwarsa','stok_sistem','stok_fisik','satuan','lokasi_rak','catatan']
 };
 
 const bulkCell = (row, key) => String(row[key] ?? '').trim();
@@ -919,10 +922,10 @@ const buildBulkTemplateRows = type => {
   src.forEach(it => {
     const lots = sortLots(it.lots||[]);
     if (!lots.length) {
-      rows.push({nama_barang:it.name, kode_barang:it.code||'', lot:'', stok_sistem:it.stock ?? '', satuan:it.unit||''});
+      rows.push({nama_barang:it.name, kode_barang:it.code||'', lot:'', stok_sistem:it.stock ?? '', satuan:it.unit||'', lokasi_rak:it.location||''});
     } else {
-      lots.forEach(l => rows.push({nama_barang:it.name, kode_barang:it.code||'', lot:l.lot, tanggal_kedaluwarsa:l.exp, stok_sistem:l.qty, satuan:it.unit||''}));
-      if (unlotted(it)>0) rows.push({nama_barang:it.name, kode_barang:it.code||'', lot:'(tanpa lot)', stok_sistem:unlotted(it), satuan:it.unit||''});
+      lots.forEach(l => rows.push({nama_barang:it.name, kode_barang:it.code||'', lot:l.lot, tanggal_kedaluwarsa:l.exp, stok_sistem:l.qty, satuan:it.unit||'', lokasi_rak:it.location||''}));
+      if (unlotted(it)>0) rows.push({nama_barang:it.name, kode_barang:it.code||'', lot:'(tanpa lot)', stok_sistem:unlotted(it), satuan:it.unit||'', lokasi_rak:it.location||''});
     }
   });
   return rows.map((r, idx) => ({
@@ -1023,7 +1026,7 @@ const importBulkInRows = rows => {
         if (!isNew) throw new Error(`CSV masuk: barang "${name||itemCode}" tidak ditemukan. Untuk barang baru isi tipe_barang = baru.`);
         if (!name || !category || !unit) throw new Error(`CSV masuk: barang baru "${name}" wajib isi nama, kategori, dan satuan`);
         itemIdx = nextItems.push({id:nextId(), name, category, stock:0, unit, minStock:10, price:0,
-          code:itemCode, brand:bulkCell(row,'merek_barang_baru'), permitNo:bulkCell(row,'izin_edar_barang_baru'), lots:[]}) - 1;
+          code:itemCode, brand:bulkCell(row,'merek_barang_baru'), permitNo:bulkCell(row,'izin_edar_barang_baru'), location:bulkCell(row,'lokasi_rak_barang_baru'), lots:[]}) - 1;
       }
       const it = nextItems[itemIdx];
       const finalPrice = price===null ? (it.price||0) : price;
@@ -1107,6 +1110,8 @@ const importBulkOpRows = rows => {
       const itemIdx = findItemIdx(nextItems, {code:itemCode, name, unit});
       if (itemIdx===-1) throw new Error(`CSV opname: barang "${name||itemCode}" tidak ditemukan`);
       const it = nextItems[itemIdx];
+      const loc = bulkCell(row,'lokasi_rak');
+      if (loc) it.location = loc;
       const hasLots = (it.lots||[]).length>0;
       let lotSel = '';
       let lotExp = '';
@@ -1157,6 +1162,7 @@ const normalizeItems = arr => (Array.isArray(arr)?arr:[]).map(it => ({
   code: String(it.code||'').trim(),
   brand: String(it.brand||'').trim(),
   permitNo: String(it.permitNo||'').trim(),
+  location: String(it.location||'').trim(),
   lots: (Array.isArray(it.lots)?it.lots:[])
     .map(l => ({lot:String(l.lot||'').trim(), exp:normDate(l.exp)||'', qty:Math.max(0, toNum(l.qty,0))}))
     .filter(l => l.lot && l.qty>0)
@@ -1322,6 +1328,11 @@ const renderNav = () => {
   renderBackupInfo();
 };
 
+// Status stok: Habis (0), Menipis (ada batas Min Stok dan stok ≤ batas), Aman
+const isLowStock = it => it.minStock>0 && it.stock<=it.minStock;
+const stockColor = (it, okColor='#22c55e') => it.stock<=0 ? '#94a3b8' : isLowStock(it) ? '#ef4444' : okColor;
+const statusBadge = it => it.stock<=0 && !isLowStock(it) ? '<span class="badge badge-out">Habis</span>'
+  : isLowStock(it) ? `<span class="badge badge-low">⚠️ ${it.stock<=0?'Habis':'Menipis'}</span>` : '<span class="badge badge-ok">✅ Aman</span>';
 const go = p => { page=p; render(); window.scrollTo(0,0); };
 
 // ── Pengingat Backup ───────────────────────────────────────────
@@ -1364,7 +1375,7 @@ const render = () => {
 const pageDashboard = () => {
   const totalIn  = getInLines().reduce((s,r)=>s+r.qty,0);
   const totalOut = getOutLines().reduce((s,r)=>s+r.qty,0);
-  const low      = items.filter(i=>i.stock<=i.minStock);
+  const low      = items.filter(isLowStock);
   const totalVal = items.reduce((s,i)=>s+i.stock*(i.price||0),0);
   const lotRows  = getLotRows();
   const expPast  = lotRows.filter(r=>r.state==='past');
@@ -1420,19 +1431,19 @@ const pageDashboard = () => {
     ${items.length===0?'<div class="empty">Belum ada barang. Tambahkan melalui halaman Barang Masuk.</div>':`
     <table>
       <thead><tr><th>Nama Barang</th><th>Kategori</th><th>Harga Satuan</th><th>Stok</th><th>Nilai Stok</th><th>ED Terdekat</th><th>Status</th></tr></thead>
-      <tbody>${items.map(it=>{const isLow=it.stock<=it.minStock;const ne=nearestExp(it);const st=ne?expState(ne.exp):'none';return`
+      <tbody>${items.map(it=>{const isLow=isLowStock(it);const ne=nearestExp(it);const st=ne?expState(ne.exp):'none';return`
         <tr>
-          <td><strong>${it.code?`<span class="code-tag">${esc(it.code)}</span>`:''}${esc(it.name)}</strong>${it.brand?`<div class="item-sub">${esc(it.brand)}</div>`:''}</td>
+          <td><strong>${it.code?`<span class="code-tag">${esc(it.code)}</span>`:''}${esc(it.name)}</strong>${it.brand||it.location?`<div class="item-sub">${esc(it.brand||'')}${it.brand&&it.location?' · ':''}${it.location?`📍 Rak ${esc(it.location)}`:''}</div>`:''}</td>
           <td style="color:#64748b">${esc(it.category)}</td>
           <td>${it.price?fmtRp(it.price):'<span style="color:#cbd5e1;font-style:italic">–</span>'}</td>
-          <td style="font-weight:700;color:${isLow?'#ef4444':'#22c55e'}">${it.stock} <span style="font-size:11px;font-weight:400;color:#94a3b8">${esc(it.unit)}</span></td>
+          <td style="font-weight:700;color:${stockColor(it)}">${it.stock} <span style="font-size:11px;font-weight:400;color:#94a3b8">${esc(it.unit)}</span></td>
           <td style="font-weight:700">${it.price?fmtRp(it.stock*it.price):'<span style="color:#cbd5e1;font-style:italic">–</span>'}</td>
           <td>${ne?`<span style="font-weight:600;color:${st==='past'?'#b91c1c':st==='soon'?'#c2410c':'#334155'}">${fmt(ne.exp)}</span><div class="item-sub">${esc(expLabel(ne.exp))}</div>`:'<span style="color:#cbd5e1">–</span>'}</td>
-          <td><span class="badge ${isLow?'badge-low':'badge-ok'}">${isLow?'⚠️ Menipis':'✅ Aman'}</span></td>
+          <td>${statusBadge(it)}</td>
         </tr>`}).join('')}</tbody>
     </table>`}
   </div>
-  ${low.length>0?`<div class="alert-low"><h4>⚠️ Peringatan Stok Menipis</h4><div class="low-chips">${low.map(i=>`<span class="low-chip">${esc(i.name)}: ${i.stock} ${esc(i.unit)}</span>`).join('')}</div></div>`:''}`;
+  ${low.length>0?`<div class="alert-low"><h4>⚠️ Peringatan Stok Menipis</h4><div class="low-chips">${low.slice(0,40).map(i=>`<span class="low-chip">${esc(i.name)}: ${i.stock} ${esc(i.unit)}</span>`).join('')}${low.length>40?`<span class="low-chip" style="background:#fff;">+ ${low.length-40} barang lainnya — lihat Kelola Barang</span>`:''}</div></div>`:''}`;
 };
 
 const exportExpiryXlsx = () => {
@@ -2001,14 +2012,14 @@ const pageSummary = () => {
       <tbody>${fItems.map(it=>{
         const tIn=inLines.filter(r=>r.itemId===it.id).reduce((s,r)=>s+r.qty,0);
         const tOut=outLines.filter(r=>r.itemId===it.id).reduce((s,r)=>s+r.qty,0);
-        const isLow=it.stock<=it.minStock;
+        const isLow=isLowStock(it);
         return`<tr>
           <td><strong>${it.code?`<span class="code-tag">${hl(it.code,searchSummary)}</span>`:''}${hl(it.name,searchSummary)}</strong>${it.brand?`<div class="item-sub">${hl(it.brand,searchSummary)}</div>`:''}</td>
           <td style="color:#64748b">${hl(it.category,searchSummary)}</td>
           <td style="color:#22c55e;font-weight:700">+${tIn}</td>
           <td style="color:#f59e0b;font-weight:700">-${tOut}</td>
-          <td style="font-weight:800;color:${isLow?'#ef4444':'#1e293b'}">${it.stock} ${esc(it.unit)}</td>
-          <td><span class="badge ${isLow?'badge-low':'badge-ok'}">${isLow?'⚠️ Menipis':'✅ Aman'}</span></td>
+          <td style="font-weight:800;color:${stockColor(it,'#1e293b')}">${it.stock} ${esc(it.unit)}</td>
+          <td>${statusBadge(it)}</td>
         </tr>`;}).join('')}</tbody>
     </table>`}
   </div>
@@ -2157,6 +2168,7 @@ const pageKartu = () => {
       <div><div class="k">Kode Barang</div><div class="v">${esc(it.code||'–')}</div></div>
       <div><div class="k">Merek</div><div class="v">${esc(it.brand||'–')}</div></div>
       <div><div class="k">No. Izin Edar</div><div class="v">${esc(it.permitNo||'–')}</div></div>
+      <div><div class="k">Lokasi Rak</div><div class="v">${esc(it.location||'–')}</div></div>
       <div><div class="k">Kategori / Satuan</div><div class="v">${esc(it.category)} / ${esc(it.unit)}</div></div>
       <div><div class="k">Lot</div><div class="v">${esc(kartuLotLabel(d))}</div></div>
       <div><div class="k">Periode</div><div class="v">${esc(kartuPeriodLabel())}</div></div>
@@ -2195,6 +2207,7 @@ const exportKartuXlsx = () => {
     [],
     [B('Nama Barang'), it.name, '', B('Kode Barang'), it.code||''],
     [B('Merek'), it.brand||'', '', B('No. Izin Edar'), it.permitNo||''],
+    [B('Lokasi Rak'), it.location||''],
     [B('Kategori'), it.category, '', B('Satuan'), it.unit],
     [B('Lot'), kartuLotLabel(d), '', B('Periode'), kartuPeriodLabel()],
     [],
@@ -2210,13 +2223,13 @@ const exportKartuXlsx = () => {
 
 // ── KELOLA BARANG ──────────────────────────────────────────────
 const pageManage = () => {
-  const fItems = items.filter(i=>[i.name,i.category,i.unit,i.code,i.brand,i.permitNo].some(v=>fuzzy(v||'',searchManage)));
+  const fItems = items.filter(i=>[i.name,i.category,i.unit,i.code,i.brand,i.permitNo,i.location].some(v=>fuzzy(v||'',searchManage)));
   return `
   <div class="page-title">⚙️ Kelola Barang</div>
   <div class="page-sub">Edit atau hapus data barang. Setiap perubahan dicatat di audit trail.</div>
   <div class="search-wrap">
     <span class="search-icon">🔍</span>
-    <input id="manageSearch" value="${escAttr(searchManage)}" oninput="searchManage=this.value;renderMain()" placeholder="Fuzzy search nama, kode, merek, izin edar, kategori, satuan...">
+    <input id="manageSearch" value="${escAttr(searchManage)}" oninput="searchManage=this.value;renderMain()" placeholder="Cari nama, kode, merek, izin edar, lokasi rak, kategori, satuan...">
     ${searchManage?`<button class="search-clear" onclick="searchManage='';render()">✕</button>`:''}
   </div>
   <div class="panel">
@@ -2224,16 +2237,16 @@ const pageManage = () => {
     ${fItems.length===0?`<div class="empty">${searchManage?`Tidak ada barang cocok "${esc(searchManage)}"`:'Belum ada barang. Tambahkan melalui halaman Barang Masuk.'}</div>`:`
     <table>
       <thead><tr><th>Kode</th><th>Nama Barang</th><th>Izin Edar</th><th>Kategori</th><th>Stok</th><th>Min</th><th>Lot</th><th>Status</th><th>Aksi</th></tr></thead>
-      <tbody>${fItems.map(it=>{const isLow=it.stock<=it.minStock;return`
+      <tbody>${fItems.map(it=>{const isLow=isLowStock(it);return`
         <tr>
           <td>${it.code?`<span class="code-tag">${hl(it.code,searchManage)}</span>`:'<span style="color:#cbd5e1">–</span>'}</td>
-          <td><strong>${hl(it.name,searchManage)}</strong>${it.brand?`<div class="item-sub">${hl(it.brand,searchManage)}</div>`:''}</td>
+          <td><strong>${hl(it.name,searchManage)}</strong>${it.brand||it.location?`<div class="item-sub">${it.brand?hl(it.brand,searchManage):''}${it.brand&&it.location?' · ':''}${it.location?`📍 Rak ${hl(it.location,searchManage)}`:''}</div>`:''}</td>
           <td style="font-size:12px">${it.permitNo?hl(it.permitNo,searchManage):'<span style="color:#cbd5e1">–</span>'}</td>
           <td style="color:#64748b">${hl(it.category,searchManage)}</td>
-          <td style="font-weight:700;color:${isLow?'#ef4444':'#22c55e'};white-space:nowrap">${it.stock} <span style="font-size:11px;font-weight:400;color:#94a3b8">${hl(it.unit,searchManage)}</span></td>
+          <td style="font-weight:700;color:${stockColor(it)};white-space:nowrap">${it.stock} <span style="font-size:11px;font-weight:400;color:#94a3b8">${hl(it.unit,searchManage)}</span></td>
           <td style="color:#64748b">${it.minStock}</td>
           <td style="max-width:260px">${(it.lots||[]).length?sortLots(it.lots).map(l=>lotChip(l,true,it.unit)).join(''):'<span style="color:#cbd5e1">–</span>'}${(it.lots||[]).length&&unlotted(it)>0?`<span class="lot-chip">Tanpa lot · ${unlotted(it)} ${esc(it.unit)}</span>`:''}</td>
-          <td><span class="badge ${isLow?'badge-low':'badge-ok'}">${isLow?'⚠️ Menipis':'✅ Aman'}</span></td>
+          <td>${statusBadge(it)}</td>
           <td><div style="display:flex;gap:6px;flex-wrap:wrap">
             <button class="btn-sm btn-edit" onclick="openEdit(${it.id})">✏️ Edit</button>
             <button class="btn-sm" style="background:#ecfeff;color:#0e7490" onclick="openKartu(${it.id})">📒 Kartu</button>
@@ -2355,6 +2368,7 @@ const openEdit = id => {
   document.getElementById('e_code').value    = it.code||'';
   document.getElementById('e_brand').value   = it.brand||'';
   document.getElementById('e_permit').value  = it.permitNo||'';
+  document.getElementById('e_location').value= it.location||'';
   document.getElementById('e_stock').value   = it.stock;
   document.getElementById('e_minstock').value= it.minStock;
   document.getElementById('e_price').value   = it.price||'';
@@ -2383,6 +2397,7 @@ const saveEdit  = () => {
   const code    = document.getElementById('e_code').value.trim();
   const brand   = document.getElementById('e_brand').value.trim();
   const permitNo= document.getElementById('e_permit').value.trim();
+  const location= document.getElementById('e_location').value.trim();
   const cat     = document.getElementById('e_cat').value;
   const unit    = document.getElementById('e_unit').value;
   const stock   = Number(document.getElementById('e_stock').value);
@@ -2403,6 +2418,7 @@ const saveEdit  = () => {
   if (orig.name!==name)         changes.push(`Nama: "${orig.name}" → "${name}"`);
   if ((orig.code||'')!==code)   changes.push(`Kode: "${orig.code||'-'}" → "${code||'-'}"`);
   if ((orig.brand||'')!==brand) changes.push(`Merek: "${orig.brand||'-'}" → "${brand||'-'}"`);
+  if ((orig.location||'')!==location) changes.push(`Lokasi Rak: "${orig.location||'-'}" → "${location||'-'}"`);
   if ((orig.permitNo||'')!==permitNo) changes.push(`Izin Edar: "${orig.permitNo||'-'}" → "${permitNo||'-'}"`);
   if (orig.category!==cat)      changes.push(`Kategori: "${orig.category}" → "${cat}"`);
   if (orig.stock!==stock)       changes.push(`Stok: ${orig.stock} → ${stock}`);
@@ -2416,7 +2432,7 @@ const saveEdit  = () => {
     if (l && l.exp!==v) { changes.push(`ED Lot ${l.lot}: ${l.exp?fmt(l.exp):'-'} → ${v?fmt(v):'-'}`); l.exp = v; }
   });
   if (!changes.length) { closeEdit(); return toast('Tidak ada perubahan.','warn'); }
-  items = items.map(i=>i.id===editId?{...i,name,code,brand,permitNo,category:cat,unit,stock,minStock,price,lots:newLots}:i);
+  items = items.map(i=>i.id===editId?{...i,name,code,brand,permitNo,location,category:cat,unit,stock,minStock,price,lots:newLots}:i);
   actLog.unshift({id:nextId(), ts:new Date().toISOString(), type:'edit', itemId:orig.id, itemName:orig.name, changes, reason, note,
     ...(orig.stock!==stock ? {stockBefore:orig.stock, stockAfter:stock} : {})});
   save(); closeEdit(); toast('Barang berhasil diperbarui!'); render();
